@@ -8,6 +8,9 @@
 # - loop-bash-validator.sh
 #
 
+# Ensure standard commands are available (hooks may run with limited PATH)
+export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
+
 # Find the most recent active loop directory
 # Only checks the newest directory - older directories are ignored even if they have state.md
 # This prevents "zombie" loops from being revived after abnormal exits

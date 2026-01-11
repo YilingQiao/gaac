@@ -363,7 +363,7 @@ If conflicts: resolve, re-run Phase 5.
 ### 6.4 Push
 
 ```bash
-git push -u origin $(git branch --show-current)
+# git push -u origin $(git branch --show-current)  # Disabled - manual push required
 ```
 
 ---

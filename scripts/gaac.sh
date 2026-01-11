@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/bin/bash
 # gaac.sh - GAAC (Git-Assisted AI Coding) shell utilities
 # Part of rc.d configuration
 
@@ -22,10 +22,13 @@ _gaac_monitor_codex() {
     # Function to find the latest session directory
     _find_latest_session() {
         local latest_session=""
-        for session_dir in "$loop_dir"/*(/N); do
-            local session_name="${session_dir:t}"
+        local session_dir
+        for session_dir in "$loop_dir"/*/; do
+            [[ ! -d "$session_dir" ]] && continue
+            local session_name
+            session_name="$(basename "$session_dir")"
             if [[ "$session_name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]]; then
-                if [[ -z "$latest_session" ]] || [[ "$session_name" > "${latest_session:t}" ]]; then
+                if [[ -z "$latest_session" ]] || [[ "$session_name" > "$(basename "$latest_session")" ]]; then
                     latest_session="$session_dir"
                 fi
             fi
@@ -43,13 +46,18 @@ _gaac_monitor_codex() {
 
         # Get current project's absolute path and sanitize it
         # This matches the sanitization in loop-codex-stop-hook.sh
-        local project_root="$(pwd)"
-        local sanitized_project=$(echo "$project_root" | sed 's/[^a-zA-Z0-9._-]/-/g' | sed 's/--*/-/g')
+        local project_root
+        project_root="$(pwd)"
+        local sanitized_project
+        sanitized_project=$(echo "$project_root" | sed 's/[^a-zA-Z0-9._-]/-/g' | sed 's/--*/-/g')
         local project_cache_dir="$cache_base/$sanitized_project"
 
         # First, find valid session timestamps from local .gaac-loop.local
-        for session_dir in "$loop_dir"/*(/N); do
-            local session_name="${session_dir:t}"
+        local session_dir
+        for session_dir in "$loop_dir"/*/; do
+            [[ ! -d "$session_dir" ]] && continue
+            local session_name
+            session_name="$(basename "$session_dir")"
             if [[ ! "$session_name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]]; then
                 continue
             fi
@@ -60,19 +68,20 @@ _gaac_monitor_codex() {
                 continue
             fi
 
-            for log_file in "$cache_dir"/round-*-codex-run.log(N); do
-                if [[ -f "$log_file" ]]; then
-                    local basename="${log_file:t}"
-                    local round_num="${basename#round-}"
-                    round_num="${round_num%%-codex-run.log}"
+            local log_file
+            for log_file in "$cache_dir"/round-*-codex-run.log; do
+                [[ ! -f "$log_file" ]] && continue
+                local basename_file
+                basename_file="$(basename "$log_file")"
+                local round_num="${basename_file#round-}"
+                round_num="${round_num%%-codex-run.log}"
 
-                    if [[ -z "$latest" ]] || \
-                       [[ "$session_name" > "$latest_session" ]] || \
-                       [[ "$session_name" == "$latest_session" && "$round_num" -gt "$latest_round" ]]; then
-                        latest="$log_file"
-                        latest_session="$session_name"
-                        latest_round="$round_num"
-                    fi
+                if [[ -z "$latest" ]] || \
+                   [[ "$session_name" > "$latest_session" ]] || \
+                   [[ "$session_name" == "$latest_session" && "$round_num" -gt "$latest_round" ]]; then
+                    latest="$log_file"
+                    latest_session="$session_name"
+                    latest_round="$round_num"
                 fi
             done
         done
@@ -88,12 +97,13 @@ _gaac_monitor_codex() {
             return
         fi
 
-        local current_round=$(grep -E "^current_round:" "$state_file" 2>/dev/null | sed 's/current_round: *//')
-        local max_iterations=$(grep -E "^max_iterations:" "$state_file" 2>/dev/null | sed 's/max_iterations: *//')
-        local codex_model=$(grep -E "^codex_model:" "$state_file" 2>/dev/null | sed 's/codex_model: *//')
-        local codex_effort=$(grep -E "^codex_effort:" "$state_file" 2>/dev/null | sed 's/codex_effort: *//')
-        local started_at=$(grep -E "^started_at:" "$state_file" 2>/dev/null | sed 's/started_at: *//')
-        local plan_file=$(grep -E "^plan_file:" "$state_file" 2>/dev/null | sed 's/plan_file: *//')
+        local current_round max_iterations codex_model codex_effort started_at plan_file
+        current_round=$(grep -E "^current_round:" "$state_file" 2>/dev/null | sed 's/current_round: *//')
+        max_iterations=$(grep -E "^max_iterations:" "$state_file" 2>/dev/null | sed 's/max_iterations: *//')
+        codex_model=$(grep -E "^codex_model:" "$state_file" 2>/dev/null | sed 's/codex_model: *//')
+        codex_effort=$(grep -E "^codex_effort:" "$state_file" 2>/dev/null | sed 's/codex_effort: *//')
+        started_at=$(grep -E "^started_at:" "$state_file" 2>/dev/null | sed 's/started_at: *//')
+        plan_file=$(grep -E "^plan_file:" "$state_file" 2>/dev/null | sed 's/plan_file: *//')
 
         echo "${current_round:-N/A}|${max_iterations:-N/A}|${codex_model:-N/A}|${codex_effort:-N/A}|${started_at:-N/A}|${plan_file:-N/A}"
     }
@@ -112,39 +122,56 @@ _gaac_monitor_codex() {
             local section_start="$1"
             local section_end="$2"
             local extra_filter="${3:-}"
-            sed -n "/${section_start}/,/${section_end}/p" "$tracker_file" \
-                | grep -E '^\|[^|]+\|' \
-                | grep -v '^\| *[A-Za-z]* *|' \
-                | grep -v '^\|-' \
-                ${extra_filter:+| grep -E "$extra_filter"} \
-                | wc -l | tr -d ' '
+            local count
+            if [[ -n "$extra_filter" ]]; then
+                count=$(sed -n "/${section_start}/,/${section_end}/p" "$tracker_file" \
+                    | grep -E '^\|[^|]+\|' \
+                    | grep -v '^\| *[A-Za-z]* *|' \
+                    | grep -v '^\|-' \
+                    | grep -E "$extra_filter" \
+                    | wc -l | tr -d ' ')
+            else
+                count=$(sed -n "/${section_start}/,/${section_end}/p" "$tracker_file" \
+                    | grep -E '^\|[^|]+\|' \
+                    | grep -v '^\| *[A-Za-z]* *|' \
+                    | grep -v '^\|-' \
+                    | wc -l | tr -d ' ')
+            fi
+            echo "$count"
         }
 
         # Count Acceptance Criteria (rows starting with | AC in the AC section)
-        local total_acs=$(sed -n '/### Acceptance Criteria/,/^---$/p' "$tracker_file" | grep -cE '^\|\s*AC' || echo 0)
+        local total_acs
+        total_acs=$(sed -n '/### Acceptance Criteria/,/^---$/p' "$tracker_file" | grep -cE '^\|\s*AC' || echo 0)
 
         # Count Active Tasks (pending + in_progress status)
-        local active_tasks=$(sed -n '/#### Active Tasks/,/^###/p' "$tracker_file" | grep -cE '^\|[^|]+\|[^|]+\|[^|]*(pending|in_progress)[^|]*\|' || echo 0)
+        local active_tasks
+        active_tasks=$(sed -n '/#### Active Tasks/,/^###/p' "$tracker_file" | grep -cE '^\|[^|]+\|[^|]+\|[^|]*(pending|in_progress)[^|]*\|' || echo 0)
 
         # Count Completed tasks (table rows in Completed section, excluding header)
-        local completed_tasks=$(_count_section_rows '### Completed and Verified' '^###')
+        local completed_tasks
+        completed_tasks=$(_count_section_rows '### Completed and Verified' '^###')
         completed_tasks=${completed_tasks:-0}
 
         # Count verified ACs (unique AC entries in Completed section)
-        local completed_acs=$(sed -n '/### Completed and Verified/,/^###/p' "$tracker_file" \
+        local completed_acs
+        completed_acs=$(sed -n '/### Completed and Verified/,/^###/p' "$tracker_file" \
             | grep -oE '^\|\s*AC[0-9]+' | sort -u | wc -l | tr -d ' ')
         completed_acs=${completed_acs:-0}
 
         # Count Deferred tasks
-        local deferred_tasks=$(_count_section_rows '### Explicitly Deferred' '^###')
+        local deferred_tasks
+        deferred_tasks=$(_count_section_rows '### Explicitly Deferred' '^###')
         deferred_tasks=${deferred_tasks:-0}
 
         # Count Open Issues
-        local open_issues=$(_count_section_rows '### Open Issues' '^$')
+        local open_issues
+        open_issues=$(_count_section_rows '### Open Issues' '^$')
         open_issues=${open_issues:-0}
 
         # Extract Ultimate Goal summary (first content line after heading)
-        local goal_summary=$(sed -n '/### Ultimate Goal/,/^###/p' "$tracker_file" \
+        local goal_summary
+        goal_summary=$(sed -n '/### Ultimate Goal/,/^###/p' "$tracker_file" \
             | grep -v '^###' | grep -v '^$' | grep -v '^\[To be' \
             | head -1 | sed 's/^[[:space:]]*//' | cut -c1-60)
         goal_summary="${goal_summary:-No goal defined}"
@@ -162,7 +189,8 @@ _gaac_monitor_codex() {
         fi
 
         # Get porcelain status (fast, machine-readable)
-        local git_status_output=$(git status --porcelain 2>/dev/null)
+        local git_status_output
+        git_status_output=$(git status --porcelain 2>/dev/null)
 
         # Count file states from status output
         local modified=0 added=0 deleted=0 untracked=0
@@ -186,7 +214,8 @@ _gaac_monitor_codex() {
         done <<< "$git_status_output"
 
         # Get line changes (insertions/deletions) - diff of staged + unstaged
-        local diffstat=$(git diff --shortstat HEAD 2>/dev/null || git diff --shortstat 2>/dev/null)
+        local diffstat
+        diffstat=$(git diff --shortstat HEAD 2>/dev/null || git diff --shortstat 2>/dev/null)
         local insertions=0 deletions=0
 
         if [[ -n "$diffstat" ]]; then
@@ -206,38 +235,42 @@ _gaac_monitor_codex() {
         local log_file="$2"
         local state_file="$session_dir/state.md"
         local goal_tracker_file="$session_dir/goal-tracker.md"
-        local term_width=$(tput cols)
+        local term_width
+        term_width=$(tput cols)
 
-        # Parse state.md into array (zsh array splitting on |)
-        local -a state_parts
-        state_parts=("${(@s:|:)$(_parse_state_md "$state_file")}")
-        local current_round="${state_parts[1]}"
-        local max_iterations="${state_parts[2]}"
-        local codex_model="${state_parts[3]}"
-        local codex_effort="${state_parts[4]}"
-        local started_at="${state_parts[5]}"
-        local plan_file="${state_parts[6]}"
+        # Parse state.md into array (bash array splitting on |)
+        local state_output
+        state_output=$(_parse_state_md "$state_file")
+        IFS='|' read -ra state_parts <<< "$state_output"
+        local current_round="${state_parts[0]}"
+        local max_iterations="${state_parts[1]}"
+        local codex_model="${state_parts[2]}"
+        local codex_effort="${state_parts[3]}"
+        local started_at="${state_parts[4]}"
+        local plan_file="${state_parts[5]}"
 
         # Parse goal-tracker.md into array
-        local -a goal_parts
-        goal_parts=("${(@s:|:)$(_parse_goal_tracker "$goal_tracker_file")}")
-        local total_acs="${goal_parts[1]}"
-        local completed_acs="${goal_parts[2]}"
-        local active_tasks="${goal_parts[3]}"
-        local completed_tasks="${goal_parts[4]}"
-        local deferred_tasks="${goal_parts[5]}"
-        local open_issues="${goal_parts[6]}"
-        local goal_summary="${goal_parts[7]}"
+        local goal_output
+        goal_output=$(_parse_goal_tracker "$goal_tracker_file")
+        IFS='|' read -ra goal_parts <<< "$goal_output"
+        local total_acs="${goal_parts[0]}"
+        local completed_acs="${goal_parts[1]}"
+        local active_tasks="${goal_parts[2]}"
+        local completed_tasks="${goal_parts[3]}"
+        local deferred_tasks="${goal_parts[4]}"
+        local open_issues="${goal_parts[5]}"
+        local goal_summary="${goal_parts[6]}"
 
         # Parse git status into array
-        local -a git_parts
-        git_parts=("${(@s:|:)$(_parse_git_status)}")
-        local git_modified="${git_parts[1]}"
-        local git_added="${git_parts[2]}"
-        local git_deleted="${git_parts[3]}"
-        local git_untracked="${git_parts[4]}"
-        local git_insertions="${git_parts[5]}"
-        local git_deletions="${git_parts[6]}"
+        local git_output
+        git_output=$(_parse_git_status)
+        IFS='|' read -ra git_parts <<< "$git_output"
+        local git_modified="${git_parts[0]}"
+        local git_added="${git_parts[1]}"
+        local git_deleted="${git_parts[2]}"
+        local git_untracked="${git_parts[3]}"
+        local git_insertions="${git_parts[4]}"
+        local git_deletions="${git_parts[5]}"
 
         # Format started_at for display
         local start_display="$started_at"
@@ -245,6 +278,10 @@ _gaac_monitor_codex() {
             # Convert ISO format to more readable format
             start_display=$(echo "$started_at" | sed 's/T/ /; s/Z/ UTC/')
         fi
+
+        # Get session basename
+        local session_basename
+        session_basename="$(basename "$session_dir")"
 
         # Truncate strings for display (label column is ~10 chars)
         local max_display_len=$((term_width - 12))
@@ -265,12 +302,13 @@ _gaac_monitor_codex() {
 
         # Clear status bar area (10 lines)
         tput cup 0 0
-        for _ in {1..10}; do printf "%-${term_width}s\n" ""; done
+        local i
+        for i in $(seq 1 10); do printf "%-${term_width}s\n" ""; done
 
         # Draw header and session info
         tput cup 0 0
         printf "${bg}${bold}%-${term_width}s${reset}\n" " GAAC Loop Monitor"
-        printf "${cyan}Session:${reset}  ${session_dir:t}    ${cyan}Started:${reset} ${start_display}\n"
+        printf "${cyan}Session:${reset}  ${session_basename}    ${cyan}Started:${reset} ${start_display}\n"
         printf "${green}Round:${reset}    ${bold}${current_round}${reset} / ${max_iterations}    ${yellow}Model:${reset} ${codex_model} (${codex_effort})\n"
 
         # Goal tracker progress line (color based on completion status)
@@ -301,8 +339,7 @@ _gaac_monitor_codex() {
 
         printf "${cyan}Plan:${reset}     ${plan_display}\n"
         printf "${cyan}Log:${reset}      ${log_file}\n"
-        printf "%.s─" $(seq 1 $term_width)
-        printf "\n"
+        printf '%*s\n' "$term_width" '' | tr ' ' '─'
 
         # Restore cursor position
         tput rc
@@ -313,7 +350,7 @@ _gaac_monitor_codex() {
         # Clear screen
         clear
         # Set scroll region (leave top lines for status bar)
-        printf "\033[${status_bar_height};%dr" $(tput lines)
+        printf "\033[${status_bar_height};%dr" "$(tput lines)"
         # Move cursor to scroll region
         tput cup $status_bar_height 0
     }
@@ -323,7 +360,7 @@ _gaac_monitor_codex() {
         # Reset scroll region to full screen
         printf "\033[r"
         # Move to bottom
-        tput cup $(tput lines) 0
+        tput cup "$(tput lines)" 0
     }
 
     # Track PIDs for cleanup
@@ -331,15 +368,12 @@ _gaac_monitor_codex() {
     local monitor_running=true
     local cleanup_done=false
 
-    # Cleanup function - called by TRAPINT
+    # Cleanup function
     _cleanup() {
         # Prevent multiple cleanup calls
         [[ "$cleanup_done" == "true" ]] && return
         cleanup_done=true
         monitor_running=false
-
-        # Remove trap functions immediately to prevent re-triggering
-        unfunction TRAPINT TRAPTERM 2>/dev/null
 
         # Kill background processes
         if [[ -n "$tail_pid" ]] && kill -0 $tail_pid 2>/dev/null; then
@@ -352,16 +386,8 @@ _gaac_monitor_codex() {
         echo "Stopped monitoring."
     }
 
-    # Use zsh TRAPINT function for reliable signal handling
-    # Return 128+signal per Unix convention (130 for SIGINT, 143 for SIGTERM)
-    TRAPINT() {
-        _cleanup
-        return $(( 128 + $1 ))
-    }
-    TRAPTERM() {
-        _cleanup
-        return $(( 128 + $1 ))
-    }
+    # Set up trap for signals
+    trap '_cleanup' INT TERM
 
     # Find initial file
     current_file=$(_find_latest_codex_log)
@@ -374,7 +400,7 @@ _gaac_monitor_codex() {
             current_file=$(_find_latest_codex_log)
             current_session_dir=$(_find_latest_session)
         done
-        [[ "$monitor_running" != "true" ]] && { unfunction TRAPINT TRAPTERM 2>/dev/null; return 0; }
+        [[ "$monitor_running" != "true" ]] && return 0
     fi
 
     # Setup terminal
@@ -422,9 +448,11 @@ _gaac_monitor_codex() {
             [[ "$monitor_running" != "true" ]] && break
 
             # Check for newer log files
-            local latest=$(_find_latest_codex_log)
+            local latest
+            latest=$(_find_latest_codex_log)
             [[ "$monitor_running" != "true" ]] && break
-            local latest_session=$(_find_latest_session)
+            local latest_session
+            latest_session=$(_find_latest_session)
             [[ "$monitor_running" != "true" ]] && break
 
             if [[ "$latest" != "$current_file" && -n "$latest" ]]; then
@@ -444,8 +472,8 @@ _gaac_monitor_codex() {
         done
     done
 
-    # Reset trap functions
-    unfunction TRAPINT TRAPTERM 2>/dev/null
+    # Reset trap
+    trap - INT TERM
 }
 
 # Main gaac function

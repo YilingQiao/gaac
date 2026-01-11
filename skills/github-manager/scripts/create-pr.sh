@@ -99,8 +99,8 @@ CURRENT_BRANCH=$(git branch --show-current)
 UPSTREAM=$(git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null || echo "")
 
 if [ -z "$UPSTREAM" ]; then
-    echo "Pushing branch to remote..."
-    git push -u origin "$CURRENT_BRANCH"
+    echo "Skipping push - manual push required"
+    # git push -u origin "$CURRENT_BRANCH"  # Disabled - manual push required
 fi
 
 # Check if PR already exists

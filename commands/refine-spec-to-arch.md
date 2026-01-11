@@ -354,7 +354,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/github-manager/scripts/create-commit.sh" \
 ### 5.3 Push and Create PR
 
 ```bash
-git push -u origin $(git branch --show-current)
+# git push -u origin $(git branch --show-current)  # Disabled - manual push required
 ```
 
 Create PR for architecture review:

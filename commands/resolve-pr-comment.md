@@ -175,7 +175,7 @@ Note: Get issue number from the PR's linked issue (the one in PR title `[Issue #
 ### 5.3 Push
 
 ```bash
-git push
+# git push  # Disabled - manual push required
 ```
 
 ---

@@ -13,6 +13,9 @@
 
 set -euo pipefail
 
+# Ensure standard commands are available (hooks may run with limited PATH)
+export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
+
 # Read hook input from stdin
 HOOK_INPUT=$(cat)
 
