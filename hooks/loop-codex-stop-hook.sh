@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Stop Hook for ralph-loop-with-codex-review
+# Stop Hook for loop-with-codex-review
 #
 # Intercepts Claude's exit attempts and uses Codex to review work.
 # If Codex doesn't confirm completion, blocks exit and feeds review back.
@@ -52,25 +52,11 @@ HOOK_INPUT=$(cat)
 PROJECT_ROOT="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 LOOP_BASE_DIR="$PROJECT_ROOT/.gaac-loop.local"
 
-# Find the most recent active loop directory
-find_active_loop() {
-    if [[ ! -d "$LOOP_BASE_DIR" ]]; then
-        echo ""
-        return
-    fi
+# Source shared loop functions
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib/loop-common.sh"
 
-    # Find directories with state.md, sorted by name (timestamp) descending
-    for dir in $(ls -1dr "$LOOP_BASE_DIR"/*/ 2>/dev/null); do
-        if [[ -f "$dir/state.md" ]]; then
-            # Remove trailing slash to avoid double slashes in paths
-            echo "${dir%/}"
-            return
-        fi
-    done
-    echo ""
-}
-
-LOOP_DIR=$(find_active_loop)
+LOOP_DIR=$(find_active_loop "$LOOP_BASE_DIR")
 
 # If no active loop, allow exit
 if [[ -z "$LOOP_DIR" ]]; then
@@ -85,7 +71,6 @@ STATE_FILE="$LOOP_DIR/state.md"
 # Before running expensive Codex review, check if Claude still has
 # incomplete todos. If yes, block immediately and tell Claude to finish.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TODO_CHECKER="$SCRIPT_DIR/check-todos-from-transcript.py"
 
 if [[ -f "$TODO_CHECKER" ]]; then
@@ -371,7 +356,7 @@ NEXT_ROUND=$((CURRENT_ROUND + 1))
 
 # Skip max iteration check if in infinite mode
 if [[ "$MAX_ITERATIONS" != "inf" ]] && [[ $NEXT_ROUND -gt $MAX_ITERATIONS ]]; then
-    echo "ralph-loop-with-codex-review did not complete, but reached max iterations ($MAX_ITERATIONS). Exiting." >&2
+    echo "loop-with-codex-review did not complete, but reached max iterations ($MAX_ITERATIONS). Exiting." >&2
     rm -f "$STATE_FILE"
     exit 0
 fi
@@ -380,7 +365,6 @@ fi
 # Get Docs Path from Config
 # ========================================
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_HELPER="$PLUGIN_ROOT/scripts/gaac-config.sh"
 
@@ -487,10 +471,33 @@ Critical blockers: [list if any]
 
 ## Part 3: $GOAL_TRACKER_UPDATE_SECTION
 
-## Part 4: Output Requirements
+## Part 4: Progress Stagnation Check (MANDATORY for Full Alignment Rounds)
+
+To implement the original plan at @$PLAN_FILE, we have completed **$((CURRENT_ROUND + 1)) iterations** (Round 0 to Round $CURRENT_ROUND).
+
+The project's \`.gaac-loop.local/$(basename "$LOOP_DIR")/\` directory contains the history of each round's iteration:
+- Round input prompts: \`round-N-prompt.md\`
+- Round output summaries: \`round-N-summary.md\`
+- Round review prompts: \`round-N-review-prompt.md\`
+- Round review results: \`round-N-review-result.md\`
+
+**Your Task**: Review the historical review results, especially the **last 5 rounds** of development progress and review outcomes, to determine if the development has stalled.
+
+**Signs of Stagnation** (circuit breaker triggers):
+- Same issues appearing repeatedly across multiple rounds
+- No meaningful progress on Acceptance Criteria over several rounds
+- Claude making the same mistakes repeatedly
+- Circular discussions without resolution
+- No new code changes despite continued iterations
+- Codex giving similar feedback repeatedly without Claude addressing it
+
+**If development is stagnating**, write **STOP** (as a single word on its own line) as the last line of your review output @$REVIEW_RESULT_FILE instead of COMPLETE.
+
+## Part 5: Output Requirements
 
 - If issues found OR any AC is NOT MET without valid deferral, write your findings to @$REVIEW_RESULT_FILE
 - Include specific action items for Claude to address
+- **If development is stagnating** (see Part 4), write "STOP" as the last line
 - If ALL ACs are MET or validly DEFERRED, and implementation is correct, write "COMPLETE" as the last line
 EOF
 
@@ -683,12 +690,47 @@ fi
 # Read the review result
 REVIEW_CONTENT=$(cat "$REVIEW_RESULT_FILE")
 
-# Check if the last non-empty line is exactly "COMPLETE"
+# Check if the last non-empty line is exactly "COMPLETE" or "STOP"
+# The word must be on its own line to avoid false positives like "CANNOT COMPLETE"
 LAST_LINE=$(echo "$REVIEW_CONTENT" | grep -v '^[[:space:]]*$' | tail -1 | tr -d '[:space:]')
 
+# Handle COMPLETE - loop finished successfully
 if [[ "$LAST_LINE" == "COMPLETE" ]]; then
-    # Review passed - allow exit
-    echo "Codex review passed. Loop complete!" >&2
+    if [[ "$FULL_ALIGNMENT_CHECK" == "true" ]]; then
+        echo "Codex review passed. All goals achieved. Loop complete!" >&2
+    else
+        echo "Codex review passed. Loop complete!" >&2
+    fi
+    rm -f "$STATE_FILE"
+    exit 0
+fi
+
+# Handle STOP - circuit breaker triggered
+if [[ "$LAST_LINE" == "STOP" ]]; then
+    echo "" >&2
+    echo "========================================" >&2
+    if [[ "$FULL_ALIGNMENT_CHECK" == "true" ]]; then
+        echo "CIRCUIT BREAKER TRIGGERED" >&2
+        echo "========================================" >&2
+        echo "Codex detected development stagnation during Full Alignment Check (Round $CURRENT_ROUND)." >&2
+        echo "The loop has been stopped to prevent further unproductive iterations." >&2
+        echo "" >&2
+        echo "Review the historical round files in .gaac-loop.local/$(basename "$LOOP_DIR")/ to understand what went wrong." >&2
+        echo "Consider:" >&2
+        echo "  - Revisiting the original plan for clarity" >&2
+        echo "  - Breaking down the task into smaller pieces" >&2
+        echo "  - Manually addressing the blocking issues" >&2
+    else
+        echo "UNEXPECTED CIRCUIT BREAKER" >&2
+        echo "========================================" >&2
+        echo "Codex output STOP during a non-alignment round (Round $CURRENT_ROUND)." >&2
+        echo "This is unusual - STOP is normally only expected during Full Alignment Checks (every 5 rounds)." >&2
+        echo "Honoring the STOP request and terminating the loop." >&2
+        echo "" >&2
+        echo "Review the review result to understand why Codex requested an early stop:" >&2
+        echo "  $REVIEW_RESULT_FILE" >&2
+    fi
+    echo "========================================" >&2
     rm -f "$STATE_FILE"
     exit 0
 fi
@@ -760,7 +802,7 @@ cat >> "$NEXT_PROMPT_FILE" << EOF
 
 ---
 
-Note: You MUST NOT try to exit the \`ralph-loop-with-codex-review\` loop by lying, editing the loop state file, or executing \`cancel-loop-with-codex\`.
+Note: You MUST NOT try to exit the \`loop-with-codex-review\` loop by lying, editing the loop state file, or executing \`cancel-loop-codex-review\`.
 
 After completing the work, please:
 0. If you have access to the \`code-simplifier\` agent, use it to review and optimize the code you just wrote
