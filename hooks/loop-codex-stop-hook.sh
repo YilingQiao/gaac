@@ -15,6 +15,15 @@
 set -euo pipefail
 
 # ========================================
+# Ensure standard commands are available
+# ========================================
+# Claude Code hooks may run with limited PATH. Add standard paths.
+export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
+
+# Add NVM node path (where codex is installed)
+export PATH="$HOME/.nvm/versions/node/v24.12.0/bin:$PATH"
+
+# ========================================
 # Default Configuration
 # ========================================
 
@@ -591,7 +600,7 @@ CODEX_ARGS=("-m" "$CODEX_MODEL")
 if [[ -n "$CODEX_EFFORT" ]]; then
     CODEX_ARGS+=("-c" "model_reasoning_effort=${CODEX_EFFORT}")
 fi
-CODEX_ARGS+=("--full-auto" "-C" "$PROJECT_ROOT")
+CODEX_ARGS+=("--full-auto" "--skip-git-repo-check" "-C" "$PROJECT_ROOT")
 
 # Save the command for debugging
 CODEX_PROMPT_CONTENT=$(cat "$REVIEW_PROMPT_FILE")
